@@ -905,15 +905,6 @@
   </div>
 </div>
 
-<!-- Centered fun-message pop-up -->
-<div class="sheet-backdrop center-modal" id="funMsgBackdrop">
-  <div class="sheet">
-    <div style="font-size:32px; margin-bottom:8px;">✨</div>
-    <div id="funMsgText" style="font-size:15px; line-height:1.5; margin-bottom:18px;"></div>
-    <button class="btn-primary" id="funMsgOk">Puede nang mangarap!</button>
-  </div>
-</div>
-
 <!-- Travel mode: trip details -->
 <div class="sheet-backdrop" id="tripBackdrop">
   <div class="sheet">
@@ -1451,6 +1442,7 @@
   let budgetChartMode = null; // 'budgeted' | 'spent'; null = auto (spent if anything is spent, else budgeted)
   let expandedTrackerId = null;
   let expandedExcess = false;
+  function goalDone(g){ return g.target > 0 && goalSaved(g) >= g.target; }
 
   // ---------- rendering ----------
   function dailyTxMeta(t, cat){
@@ -1504,15 +1496,26 @@
         ? `<div class="empty"><b>Nothing logged this month.</b><br>Tap a category above to add an expense.</div>`
         : `<div class="empty"><b>Nothing logged in ${monthName}.</b><br>Tap a category above to add an expense to this month.</div>`;
     } else {
-      html += `<div class="card">`;
+      const byDay = {};
+      const dayOrder = [];
       dayTxs.forEach(t => {
-        const cat = state.dailyCategories.find(c => c.id === t.categoryId);
-        html += `
+        if (!byDay[t.date]) { byDay[t.date] = []; dayOrder.push(t.date); }
+        byDay[t.date].push(t);
+      });
+      dayOrder.forEach(d => {
+        const items = byDay[d];
+        const subtotal = items.reduce((sum, t) => sum + t.amount, 0);
+        const dayLabel = new Date(d + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        html += `<div class="day-detail-label">${dayLabel} <span style="float:right;">${fmt(subtotal)}</span></div>`;
+        html += `<div class="card">`;
+        items.forEach(t => {
+          const cat = state.dailyCategories.find(c => c.id === t.categoryId);
+          html += `
           <div class="tx-row">
             ${cat ? `<span class="cat-icon">${cat.icon}</span>` : ''}
             <div class="tx-main" data-edit-tx="${t.id}">
               <div class="note">${escapeHtml(t.note || (cat?cat.name:'Expense'))}</div>
-              ${dailyTxMeta(t, cat)}
+              ${cat ? `<div class="meta">${escapeHtml(cat.name)}</div>` : ''}
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <div class="tx-amount">${fmt(t.amount)}</div>
@@ -1520,8 +1523,9 @@
               <button class="tx-del" data-del-tx="${t.id}" aria-label="Delete">&times;</button>
             </div>
           </div>`;
+        });
+        html += `</div>`;
       });
-      html += `</div>`;
     }
     return html;
   }
@@ -1766,8 +1770,9 @@
       });
     }
     if (paid.length > 0) {
-      html += `<div class="section-title"><span>Paid</span></div>`;
-      html += `<div class="card">` + paid.map(x => x.html).join('') + `</div>`;
+      const showPaid = state.showPaidBills !== false;
+      html += `<div class="section-title"><span>Paid (${paid.length})</span><button class="link-btn" id="togglePaidBills">${showPaid ? 'Hide' : 'Show'}</button></div>`;
+      if (showPaid) html += `<div class="card">` + paid.map(x => x.html).join('') + `</div>`;
     }
     return html;
   }
@@ -1815,8 +1820,14 @@
     if (state.savingsGoals.length === 0) {
       html += `<div class="empty"><b>No savings goals yet.</b><br>Create one — a fund, a trip, anything you're working toward — and watch your progress grow.</div>`;
     } else {
+      const doneCount = state.savingsGoals.filter(goalDone).length;
+      const showDone = state.showCompletedGoals !== false;
+      if (doneCount > 0) {
+        html += `<div style="display:flex;justify-content:flex-end;margin:-4px 0 10px;"><button class="link-btn" id="toggleCompletedGoals">${showDone ? 'Hide' : 'Show'} completed goals (${doneCount})</button></div>`;
+      }
       html += `<div id="goalsList">`;
       state.savingsGoals.forEach(g => {
+        if (!showDone && goalDone(g)) return;
         const saved = goalSaved(g);
         const pct = g.target > 0 ? Math.min(100, (saved/g.target)*100) : 0;
         const suggestion = goalSuggestion(g);
@@ -1945,7 +1956,12 @@
   }
   function attachSavingsDrag(){
     makeSortable(document.getElementById('goalsList'), '.goal-card', (order) => {
-      state.savingsGoals.sort((a,b) => order.indexOf(a.id) - order.indexOf(b.id));
+      // hidden (completed) goals aren't in the DOM, so only reshuffle the visible ones within their own slots
+      const slots = [];
+      state.savingsGoals.forEach((g, i) => { if (order.includes(g.id)) slots.push(i); });
+      const byId = {};
+      state.savingsGoals.forEach(g => { byId[g.id] = g; });
+      order.forEach((id, k) => { if (byId[id]) state.savingsGoals[slots[k]] = byId[id]; });
       save();
     });
     makeSortable(document.getElementById('trackersList'), '.tracker-card', (order) => {
@@ -2102,6 +2118,10 @@
     });
     const editIncomeLink = document.getElementById('editIncomeLink');
     if (editIncomeLink) editIncomeLink.addEventListener('click', openIncomeSheet);
+    const togglePaidBills = document.getElementById('togglePaidBills');
+    if (togglePaidBills) togglePaidBills.addEventListener('click', () => { state.showPaidBills = state.showPaidBills === false; save(); render(); });
+    const toggleCompletedGoals = document.getElementById('toggleCompletedGoals');
+    if (toggleCompletedGoals) toggleCompletedGoals.addEventListener('click', () => { state.showCompletedGoals = state.showCompletedGoals === false; save(); render(); });
     const newGoalLink = document.getElementById('newGoalLink');
     if (newGoalLink) newGoalLink.addEventListener('click', () => openGoalSheet());
     const newTrackerLink = document.getElementById('newTrackerLink');
@@ -2154,7 +2174,6 @@
   const editSavedBackdrop = document.getElementById('editSavedBackdrop');
   const monthlyBudgetBackdrop = document.getElementById('monthlyBudgetBackdrop');
   const confirmBackdrop = document.getElementById('confirmBackdrop');
-  const funMsgBackdrop = document.getElementById('funMsgBackdrop');
   const catSavingsBackdrop = document.getElementById('catSavingsBackdrop');
   const renameBackdrop = document.getElementById('renameBackdrop');
   const goalBackdrop = document.getElementById('goalBackdrop');
@@ -2545,19 +2564,6 @@
     openSheet(txBackdrop);
   }
   document.getElementById('txCancel').addEventListener('click', () => closeSheet(txBackdrop));
-  const POPUP_TRIGGER_CATEGORIES = ['Food & Drink', 'Self-care', 'Shopping'];
-  const POPUP_TRIGGER_AMOUNT_BY_CURRENCY = { USD: 50, AED: 50, PHP: 500 };
-  function popupTriggerAmount(){
-    return POPUP_TRIGGER_AMOUNT_BY_CURRENCY[state.currency] ?? 50;
-  }
-  const POPUP_MESSAGE = "Mayro'n din naman palang ganda ang buhay!";
-  const POPUP_BUTTON_LABEL = "Puede nang mangarap!";
-  function showFunMessage(msg){
-    document.getElementById('funMsgText').textContent = msg;
-    document.getElementById('funMsgOk').textContent = POPUP_BUTTON_LABEL;
-    openSheet(funMsgBackdrop);
-  }
-  document.getElementById('funMsgOk').addEventListener('click', () => closeSheet(funMsgBackdrop));
   document.getElementById('txSave').addEventListener('click', () => {
     const amount = parseFloat(document.getElementById('txAmount').value);
     if (!amount || amount <= 0) return;
@@ -2579,10 +2585,6 @@
     const date = clampDateToView(document.getElementById('txDate').value);
     state.expenses.push({ id: uid(), amount, note, categoryId: txCategoryId, date });
     save(); closeSheet(txBackdrop); render();
-    const cat = state.dailyCategories.find(c => c.id === txCategoryId);
-    if (cat && POPUP_TRIGGER_CATEGORIES.includes(cat.name) && amount > popupTriggerAmount()) {
-      setTimeout(() => showFunMessage(POPUP_MESSAGE), 260);
-    }
   });
 
   // manage daily categories (add / delete only)
