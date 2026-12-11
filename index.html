@@ -1536,6 +1536,13 @@
     const spent = totalBudgetSpendForMonth();
     const budgeted = totalBudgeted();
     const excess = income - budgeted;
+    // excess spent = total overspend: for each category that went past its (monthly-equivalent) budget, the amount beyond it
+    const excessSpent = state.budgetCategories.filter(c => c.enabled).reduce((sum, c) => {
+      const budget = getCategoryBudget(c, mk) * (c.period === 'weekly' ? 4.345 : 1);
+      if (!(budget > 0)) return sum;
+      const catSpent = monthBudgetSpends().filter(e => e.categoryId === c.id).reduce((s, e) => s + e.amount, 0);
+      return sum + Math.max(0, catSpent - budget);
+    }, 0);
     const net = income - spent;
     const heroLabel = isViewingCurrentMonth() ? 'left over this month' : 'left over that month';
     let html = `
@@ -1547,6 +1554,7 @@
           <div>Budgeted<span>${fmt(budgeted)}</span></div>
           <div>Excess Budget<span class="${excess<0?'neg':''}">${fmt(excess)}</span></div>
           <div>Spent<span>${fmt(spent)}</span></div>
+          <div>Excess Spent<span class="${excessSpent>0?'neg':''}">${fmt(excessSpent)}</span></div>
         </div>
       </div>
       <button class="link-btn" id="editIncomeLink">Edit this month's income</button>
