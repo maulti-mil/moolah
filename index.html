@@ -1333,12 +1333,14 @@
   // a one-time bill is marked paid, a recurring bill rolls to its next due date.
   function recordBillPayment(bill, amount, date){
     amount = Math.round(amount * 100) / 100;
-    if (!(amount > 0)) return;
     const due = billAmountFor(bill);
+    // a $0 payment is only valid when nothing is actually owed (e.g. a $0 bill this cycle)
+    if (!(amount >= 0)) return;
+    if (amount === 0 && remainingBalance(bill) > 0) return;
     const cycleDue = bill.dueDate;           // the cycle this payment applies to, before any rollover
     const after = Math.round(((bill.paidSoFar || 0) + amount) * 100) / 100;
     const complete = after + 0.005 >= due;
-    if (bill.budgetCategoryId) {
+    if (amount > 0 && bill.budgetCategoryId) {   // nothing to log to the budget for a $0 payment
       const cat = state.budgetCategories.find(c => c.id === bill.budgetCategoryId && c.enabled);
       if (cat) {
         const spend = { id: uid(), categoryId: cat.id, amount, date, billId: bill.id, forDue: cycleDue,
@@ -1659,7 +1661,7 @@
     const remaining = remainingBalance(b);
     const repLabel = b.repeat === 'none' ? 'One-time' : b.repeat.charAt(0).toUpperCase()+b.repeat.slice(1);
     let extra = '';
-    if (due <= 0) extra = ' · amount not set';
+    if (due <= 0) extra = ' · nothing due';
     else if (b.repeat !== 'none' && billHasOverride(b)) extra = b.repeat === 'weekly' ? ' · this week only' : ' · this month only';
     if (!checked && b.paidSoFar > 0) extra += ` · ${fmt(b.paidSoFar)} of ${fmt(due)} paid`;
     return `
@@ -2958,7 +2960,7 @@
     billPaySourceId = billId;
     const remaining = remainingBalance(bill);
     document.getElementById('billPayLabel').textContent = bill.name + ' — ' + fmtText(remaining) + ' due';
-    document.getElementById('billPayAmount').value = remaining > 0 ? remaining : '';
+    document.getElementById('billPayAmount').value = remaining;
     document.getElementById('billPayHint').textContent = bill.budgetCategoryId
       ? 'A smaller amount logs a partial payment; the bill stays open for the rest.'
       : 'This bill isn\'t linked to a budget category yet, so the payment won\'t appear on the Monthly Budget tab. Set one by editing the bill.';
@@ -2972,7 +2974,7 @@
     if (!bill) { closeSheet(billPayBackdrop); return; }
     const amount = parseFloat(document.getElementById('billPayAmount').value);
     const date = document.getElementById('billPayDate').value;
-    if (!(amount > 0)) return;
+    if (!(amount >= 0)) return;
     recordBillPayment(bill, amount, date);
     save(); closeSheet(billPayBackdrop); render();
   });
