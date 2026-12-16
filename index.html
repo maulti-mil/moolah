@@ -307,6 +307,12 @@
     max-height: 85vh; overflow-y: auto;
   }
   .sheet-backdrop.show .sheet { transform: translateY(0); }
+  .inc-row { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .inc-row .inc-label { flex: 1.3; min-width: 0; }
+  .inc-row .inc-amt { flex: 1; min-width: 0; }
+  .inc-del { background: none; border: none; color: var(--text-dim); font-size: 22px; line-height: 1; padding: 4px 6px; cursor: pointer; flex-shrink: 0; }
+  .inc-total { display: flex; justify-content: space-between; font-size: 14px; margin: 6px 0 14px; color: var(--text-dim); }
+  .inc-total b { color: var(--text); font-weight: 600; }
   .sheet h2 { font-family: 'Spectral', serif; font-size: 19px; margin: 4px 0 16px; font-weight: 600; }
   .sheet .handle { width: 36px; height: 4px; background: var(--border); border-radius: 3px; margin: 0 auto 14px; }
   .sheet .sub-label { font-size: 13px; color: var(--text-dim); margin: -8px 0 14px; }
@@ -773,9 +779,9 @@
     <div class="handle"></div>
     <h2>Monthly income</h2>
     <div class="sub-label" id="incomeMonthLabel"></div>
-    <label class="field"><span>Amount</span>
-      <input type="number" id="incomeInput" inputmode="decimal" placeholder="0.00" step="0.01">
-    </label>
+    <div id="incomeRows"></div>
+    <button type="button" class="link-btn" id="incomeAddRow">+ Add another income</button>
+    <div class="inc-total"><span>Total</span><b id="incomeTotal"></b></div>
     <button class="btn-primary" id="incomeSave">Save</button>
     <button class="btn-secondary" id="incomeCancel">Cancel</button>
   </div>
@@ -1164,6 +1170,15 @@
       }
     }
     delete state.income;
+    // income for a month is a list of {id, label, amount}; older saves stored a single number
+    Object.keys(state.incomeByMonth).forEach(mk => {
+      let v = state.incomeByMonth[mk];
+      if (typeof v === 'number') v = v > 0 ? [{ id: uid(), label: '', amount: v }] : [];
+      if (!Array.isArray(v)) v = [];
+      v = v.filter(x => x && typeof x.amount === 'number' && x.amount > 0)
+           .map(x => ({ id: x.id || uid(), label: typeof x.label === 'string' ? x.label : '', amount: x.amount }));
+      if (v.length) state.incomeByMonth[mk] = v; else delete state.incomeByMonth[mk];
+    });
   }
   function save(){
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
@@ -1299,7 +1314,10 @@
     }
     return rows;
   }
-  function getIncomeForMonth(mk){ return (state.incomeByMonth && state.incomeByMonth[mk]) || 0; }
+  function getIncomeForMonth(mk){
+    const list = state.incomeByMonth && state.incomeByMonth[mk];
+    return Array.isArray(list) ? Math.round(list.reduce((s, x) => s + (x.amount || 0), 0) * 100) / 100 : 0;
+  }
 
   // A recurring bill has a base amount (applies to every cycle) plus optional one-cycle overrides keyed by due date.
   function billAmountFor(b){
@@ -2198,11 +2216,42 @@
     bd.addEventListener('click', (e) => { if (e.target === bd) closeSheet(bd); });
   });
 
-  // income sheet (scoped to the currently viewed month only)
+  // income sheet (scoped to the currently viewed month only): any number of labeled sources
+  function addIncomeRow(label, amount){
+    const row = document.createElement('div');
+    row.className = 'inc-row';
+    row.innerHTML = `<input type="text" class="inc-label" placeholder="Source (optional)" maxlength="40">
+      <input type="number" class="inc-amt" inputmode="decimal" placeholder="0.00" step="0.01" min="0">
+      <button type="button" class="inc-del" aria-label="Remove">&times;</button>`;
+    row.querySelector('.inc-label').value = label || '';
+    row.querySelector('.inc-amt').value = (amount === '' || amount == null) ? '' : amount;
+    row.querySelector('.inc-amt').addEventListener('input', updateIncomeTotal);
+    row.querySelector('.inc-del').addEventListener('click', () => {
+      const rows = document.querySelectorAll('#incomeRows .inc-row');
+      if (rows.length > 1) row.remove();
+      else { row.querySelector('.inc-label').value = ''; row.querySelector('.inc-amt').value = ''; }
+      updateIncomeTotal();
+    });
+    document.getElementById('incomeRows').appendChild(row);
+    return row;
+  }
+  function readIncomeRows(){
+    return [...document.querySelectorAll('#incomeRows .inc-row')].map(r => ({
+      id: uid(),
+      label: r.querySelector('.inc-label').value.trim(),
+      amount: Math.round((parseFloat(r.querySelector('.inc-amt').value) || 0) * 100) / 100
+    })).filter(x => x.amount > 0);
+  }
+  function updateIncomeTotal(){
+    const total = readIncomeRows().reduce((s, x) => s + x.amount, 0);
+    document.getElementById('incomeTotal').textContent = fmtText(total);
+  }
   function openIncomeSheet(){
     const mk = viewMonthKey();
-    const val = state.incomeByMonth[mk];
-    document.getElementById('incomeInput').value = (val !== undefined && val !== null && val !== 0) ? val : '';
+    const list = state.incomeByMonth[mk] || [];
+    document.getElementById('incomeRows').innerHTML = '';
+    (list.length ? list : [{ label: '', amount: '' }]).forEach(x => addIncomeRow(x.label, x.amount));
+    updateIncomeTotal();
     const vd = viewMonthDate();
     document.getElementById('incomeMonthLabel').textContent = 'For ' + MONTH_NAMES[vd.getMonth()] + ' ' + vd.getFullYear();
     openSheet(incomeBackdrop);
@@ -2492,9 +2541,13 @@
     save(); closeSheet(dailyBudgetBackdrop); render();
   });
   document.getElementById('incomeCancel').addEventListener('click', () => closeSheet(incomeBackdrop));
+  document.getElementById('incomeAddRow').addEventListener('click', () => {
+    addIncomeRow('', '').querySelector('.inc-label').focus();
+  });
   document.getElementById('incomeSave').addEventListener('click', () => {
     const mk = viewMonthKey();
-    state.incomeByMonth[mk] = parseFloat(document.getElementById('incomeInput').value) || 0;
+    const rows = readIncomeRows();
+    if (rows.length) state.incomeByMonth[mk] = rows; else delete state.incomeByMonth[mk];
     save(); closeSheet(incomeBackdrop); render();
   });
 
