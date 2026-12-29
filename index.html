@@ -1582,7 +1582,7 @@
           <div>Spent<span>${fmt(spent)}</span></div>
           <div></div>
           <div>Excess Budget<span class="${excess<0?'neg':'pos'}">${fmt(excess)}</span></div>
-          <div>Excess Spent<span class="${excessSpent<0?'neg':'pos'}">${fmt(excessSpent)}</span></div>
+          <div>Excess Spent<span class="${excessSpent>0?'neg':'pos'}">${fmt(excessSpent)}</span></div>
         </div>
       </div>
       <button class="link-btn" id="editIncomeLink">Edit this month's income</button>
