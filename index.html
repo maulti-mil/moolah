@@ -100,6 +100,13 @@
   .stat-hero .breakdown div { font-size: 12.5px; color: var(--text-dim); }
   .stat-hero .breakdown span { display: block; font-family: 'Spectral', serif; font-size: 15px; color: var(--text); font-weight: 600; }
 
+  .stat-hero .breakdown span.neg { color: var(--bad); }
+  .stat-hero .breakdown span.pos { color: var(--good); }
+  .t-cat { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .amount-row { display: flex; gap: 8px; }
+  .amount-row input { flex: 1; min-width: 0; }
+  .sign-btn { flex: 0 0 48px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 18px; cursor: pointer; }
+
   .bar-track { height: 8px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
   .bar-fill { height: 100%; border-radius: 5px; background: var(--good); transition: width .25s ease; }
   .bar-fill.warn { background: var(--accent); }
@@ -509,7 +516,7 @@
       <select id="txCategory"></select>
     </label>
     <label class="field"><span>Amount</span>
-      <input type="number" id="txAmount" inputmode="decimal" placeholder="0.00" step="0.01">
+      <span class="amount-row"><button type="button" class="sign-btn" data-sign="txAmount" aria-label="Switch between positive and negative">±</button><input type="number" id="txAmount" inputmode="decimal" placeholder="0.00" step="0.01"></span>
     </label>
     <label class="field"><span>Note (optional)</span>
       <input type="text" id="txNote" placeholder="e.g. Save-On Foods">
@@ -946,7 +953,7 @@
     <div class="sub-label" id="tExpSub"></div>
     <label class="field"><span>Category</span><select id="tExpCat"></select></label>
     <label class="field"><span>Amount</span>
-      <input type="number" id="tExpAmount" inputmode="decimal" placeholder="0.00" step="0.01">
+      <span class="amount-row"><button type="button" class="sign-btn" data-sign="tExpAmount" aria-label="Switch between positive and negative">±</button><input type="number" id="tExpAmount" inputmode="decimal" placeholder="0.00" step="0.01"></span>
     </label>
     <label class="field"><span>Note (optional)</span>
       <input type="text" id="tExpNote" placeholder="e.g. Viet coffee">
@@ -1574,8 +1581,8 @@
           <div>Budgeted<span>${fmt(budgeted)}</span></div>
           <div>Spent<span>${fmt(spent)}</span></div>
           <div></div>
-          <div>Excess Budget<span class="${excess<0?'neg':''}">${fmt(excess)}</span></div>
-          <div>Excess Spent<span class="${excessSpent>0?'neg':''}">${fmt(excessSpent)}</span></div>
+          <div>Excess Budget<span class="${excess<0?'neg':'pos'}">${fmt(excess)}</span></div>
+          <div>Excess Spent<span class="${excessSpent<0?'neg':'pos'}">${fmt(excessSpent)}</span></div>
         </div>
       </div>
       <button class="link-btn" id="editIncomeLink">Edit this month's income</button>
@@ -1999,27 +2006,32 @@
     });
   }
 
+  // tap runs onTap; holding for half a second runs onHold instead
+  function bindTapAndHold(el, onTap, onHold){
+    let timer = null, held = false, x0 = 0, y0 = 0;
+    const cancel = () => clearTimeout(timer);
+    el.addEventListener('pointerdown', e => {
+      held = false; x0 = e.clientX; y0 = e.clientY;
+      timer = setTimeout(() => {
+        held = true;
+        if (navigator.vibrate) navigator.vibrate(15);
+        onHold();
+      }, 500);
+    });
+    el.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, cancel));
+    el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('click', () => { if (!held) onTap(); });
+  }
+
   function attachDynamicListeners(){
     const hintBtn = document.getElementById('dismissHint');
     if (hintBtn) hintBtn.addEventListener('click', dismissLongPressHint);
-    document.querySelectorAll('[data-log-cat]').forEach(btn => {
-      // tap = log an expense; long-press = view the category's entries
-      let timer = null, longPressed = false, x0 = 0, y0 = 0;
-      const cancel = () => clearTimeout(timer);
-      btn.addEventListener('pointerdown', e => {
-        longPressed = false; x0 = e.clientX; y0 = e.clientY;
-        timer = setTimeout(() => {
-          longPressed = true;
-          dismissLongPressHint();
-          if (navigator.vibrate) navigator.vibrate(15);
-          openCatEntriesSheet(btn.dataset.logCat);
-        }, 500);
-      });
-      btn.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
-      ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
-      btn.addEventListener('contextmenu', e => e.preventDefault());
-      btn.addEventListener('click', () => { if (!longPressed) openTxSheet(btn.dataset.logCat); });
-    });
+    document.querySelectorAll('[data-log-cat]').forEach(btn =>
+      bindTapAndHold(btn, () => openTxSheet(btn.dataset.logCat), () => {
+        dismissLongPressHint();
+        openCatEntriesSheet(btn.dataset.logCat);
+      }));
     document.querySelectorAll('[data-edit-tx]').forEach(el => {
       el.addEventListener('click', () => openTxEditSheet(el.dataset.editTx));
     });
@@ -2571,23 +2583,39 @@
     if (!cat) return;
     const mk = viewMonthKey(), vd = viewMonthDate();
     const txs = dailyExpensesFor(catId, mk);
+    showCatEntries(cat, MONTH_NAMES[vd.getMonth()] + ' ' + vd.getFullYear(), txs,
+      fmt(dailySpentInMonth(catId, mk)), t => dailyTxMeta(t), fmt, 'this month');
+  }
+  function openTravelCatEntries(catId){
+    const t = trip(), cat = t && t.categories.find(c => c.id === catId);
+    if (!cat) return;
+    const list = t.expenses.filter(e => e.catId === catId).sort((a, b) => b.date.localeCompare(a.date));
+    showCatEntries(cat, t.destination || 'Untitled trip', list,
+      tfmt(list.reduce((sum, e) => sum + e.amount, 0)), e => `<div class="meta">${shortDate(e.date)}</div>`, tfmt, 'this trip');
+  }
+  function showCatEntries(cat, period, list, totalHtml, metaHtml, money, scope){
     document.getElementById('catEntriesTitle').textContent = cat.icon + ' ' + cat.name;
-    document.getElementById('catEntriesSub').textContent =
-      MONTH_NAMES[vd.getMonth()] + ' ' + vd.getFullYear() + ' · ' + txs.length + (txs.length === 1 ? ' entry' : ' entries');
-    document.getElementById('catEntriesTotal').innerHTML = fmt(dailySpentInMonth(catId, mk));
-    document.getElementById('catEntriesList').innerHTML = txs.length
-      ? txs.map(t => `
+    document.getElementById('catEntriesSub').textContent = period + ' · ' + list.length + (list.length === 1 ? ' entry' : ' entries');
+    document.getElementById('catEntriesTotal').innerHTML = totalHtml;
+    document.getElementById('catEntriesList').innerHTML = list.length
+      ? list.map(e => `
           <div class="tx-row">
             <div class="tx-main">
-              <div class="note">${escapeHtml(t.note || cat.name)}</div>
-              ${dailyTxMeta(t)}
+              <div class="note">${escapeHtml(e.note || cat.name)}</div>
+              ${metaHtml(e)}
             </div>
-            <div class="tx-amount">${fmt(t.amount)}</div>
+            <div class="tx-amount">${money(e.amount)}</div>
           </div>`).join('')
-      : `<div class="empty-mini" style="padding-bottom:0;">Nothing logged in this category for this month.</div>`;
+      : `<div class="empty-mini" style="padding-bottom:0;">Nothing logged in this category for ${scope}.</div>`;
     openSheet(catEntriesBackdrop);
   }
   document.getElementById('catEntriesDone').addEventListener('click', () => closeSheet(catEntriesBackdrop));
+
+  document.querySelectorAll('[data-sign]').forEach(btn => btn.addEventListener('click', () => {
+    const input = document.getElementById(btn.dataset.sign), v = parseFloat(input.value);
+    if (v) input.value = -v;
+    input.focus();
+  }));
 
   let txCategoryId = null;
   let editingTxId = null;
@@ -2630,7 +2658,7 @@
   document.getElementById('txCancel').addEventListener('click', () => closeSheet(txBackdrop));
   document.getElementById('txSave').addEventListener('click', () => {
     const amount = parseFloat(document.getElementById('txAmount').value);
-    if (!amount || amount <= 0) return;
+    if (!amount) return;
     const note = document.getElementById('txNote').value.trim();
     if (editingTxId) {
       const t = state.expenses.find(x => x.id === editingTxId);
@@ -3311,11 +3339,10 @@
     const maxCat = Math.max(0, ...t.categories.map(c => byCat[c.id] || 0));
     html += `<div class="t-cats">` + t.categories.map(c => {
       const a = byCat[c.id] || 0;
-      const h = 84 + (maxCat > 0 ? Math.round(a / maxCat * 116) : 0);
+      const h = 84 + (maxCat > 0 ? Math.round(Math.max(0, a) / maxCat * 116) : 0);
       return `<button type="button" class="t-cat" data-t-cat="${c.id}" style="height:${h}px"><span class="e">${escapeHtml(c.icon)}</span><span class="a">${tfmt(a)}</span><span class="n">${escapeHtml(c.name)}</span></button>`;
     }).join('') + `<button type="button" class="t-cat add" id="tAddCat" aria-label="Add or edit categories">+</button></div>`;
 
-    const today2 = today;
     const rowsHtml = list => `<div class="card">` + list.map(e => {
       const cat = t.categories.find(c => c.id === e.catId);
       return `
@@ -3336,9 +3363,9 @@
 
     if (sel) {
       const list = t.expenses.filter(e => e.date === sel).sort(byDate);
-      html += head(sel === today2 ? 'Today' : shortDate(sel), list.reduce((s, e) => s + e.amount, 0), true);
+      html += head(sel === today ? 'Today' : shortDate(sel), list.reduce((s, e) => s + e.amount, 0), true);
       html += list.length === 0
-        ? `<div class="empty"><b>Nothing logged ${sel === today2 ? 'today' : 'on ' + shortDate(sel)}.</b><br>Tap a category above, or the + button, to log one.</div>`
+        ? `<div class="empty"><b>Nothing logged ${sel === today ? 'today' : 'on ' + shortDate(sel)}.</b><br>Tap a category above, or the + button, to log one.</div>`
         : rowsHtml(list);
     } else if (t.expenses.length === 0) {
       html += head('All trip', 0, false);
@@ -3376,7 +3403,7 @@
       save(); render(); syncTravelSettings();
     }));
     on('[data-t-day]', b => b.addEventListener('click', () => { travelSel = (travelCurSel === b.dataset.tDay) ? null : b.dataset.tDay; render(); }));
-    on('[data-t-cat]', b => b.addEventListener('click', () => openTravelExpSheet(b.dataset.tCat)));
+    on('[data-t-cat]', b => bindTapAndHold(b, () => openTravelExpSheet(b.dataset.tCat), () => openTravelCatEntries(b.dataset.tCat)));
     byId('tAddCat', openTravelCatSheet);
     on('[data-t-edit]', b => b.addEventListener('click', () => openTravelExpSheet(null, b.dataset.tEdit)));
     on('[data-t-del]', b => b.addEventListener('click', () => confirmDeleteTravelExpense(b.dataset.tDel)));
@@ -3509,7 +3536,7 @@
   document.getElementById('tExpSave').addEventListener('click', () => {
     const amount = parseFloat(document.getElementById('tExpAmount').value);
     const t = trip();
-    if (!t || !amount || amount <= 0) return;
+    if (!t || !amount) return;
     const rec = {
       catId: document.getElementById('tExpCat').value,
       amount,
