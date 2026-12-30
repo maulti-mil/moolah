@@ -1244,7 +1244,19 @@
       .reduce((s,e)=>s+e.amount,0);
   }
   // a category's budget amount can be overridden for a specific month; otherwise it falls back to its base amount
+  // "Prior Mo Deficit" fills itself with the previous month's overspend (spent minus income).
+  // Starts with January 2027 (from December 2026), so earlier months keep the amounts entered by hand.
+  const DEFICIT_START_MONTH = '2027-01';
+  function isDeficitCategory(cat){ return /^\s*prior\s+(mo|month)\b.*deficit/i.test(cat.name || ''); }
+  function priorMonthDeficit(mk){
+    let y = +mk.slice(0,4), m = +mk.slice(5,7) - 1;
+    if (m < 1) { m = 12; y--; }
+    const pk = y + '-' + String(m).padStart(2,'0');
+    const spent = state.budgetSpends.filter(e => monthKeyOf(e.date) === pk).reduce((s,e) => s + e.amount, 0);
+    return Math.max(0, Math.round((spent - getIncomeForMonth(pk)) * 100) / 100);
+  }
   function getCategoryBudget(cat, mk){
+    if (mk >= DEFICIT_START_MONTH && isDeficitCategory(cat)) return priorMonthDeficit(mk) / (cat.period === 'weekly' ? 4.345 : 1);
     if (cat.overrides && Object.prototype.hasOwnProperty.call(cat.overrides, mk)) return cat.overrides[mk];
     return cat.budget;
   }
