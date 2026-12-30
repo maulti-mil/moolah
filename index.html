@@ -1564,8 +1564,6 @@
     const budgeted = totalBudgeted();
     const excess = income - budgeted;
     const net = income - spent;
-    // excess spent = income less spent (negative means spending went past income)
-    const excessSpent = net;
     const heroLabel = isViewingCurrentMonth() ? 'left over this month' : 'left over that month';
     let html = `
       <div class="stat-hero">
@@ -1577,7 +1575,7 @@
           <div>Spent<span>${fmt(spent)}</span></div>
           <div></div>
           <div>Excess Budget<span class="${excess<0?'neg':'pos'}">${fmt(excess)}</span></div>
-          <div>Excess Spent<span class="${excessSpent<0?'neg':'pos'}">${fmt(excessSpent)}</span></div>
+          <div>${net<0?'Overspend':'Left Over'}<span class="${net<0?'neg':'pos'}">${fmt(Math.abs(net))}</span></div>
         </div>
       </div>
       <button class="link-btn" id="editIncomeLink">Edit this month's income</button>
