@@ -95,7 +95,8 @@
   .stat-hero { padding: 6px 0 16px; }
   .stat-hero .amount { font-size: 40px; font-weight: 600; line-height: 1.05; letter-spacing: -0.5px; }
   .stat-hero .amount.neg { color: var(--bad); }
-  .stat-hero .amount.pos { color: var(--good); }
+  .stat-hero .label.balance.neg { color: var(--bad); }
+  .stat-hero .label.balance.pos { color: var(--good); }
   .stat-hero .label { font-size: 14px; color: var(--text-dim); margin-top: 4px; }
   .stat-hero .breakdown { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 14px 22px; margin-top: 14px; }
   .stat-hero .breakdown div { font-size: 12.5px; color: var(--text-dim); }
@@ -1577,18 +1578,14 @@
     const budgeted = totalBudgeted();
     const excess = income - budgeted;
     const net = income - spent;
-    const heroLabel = isViewingCurrentMonth() ? "this month's spending" : "that month's spending";
     let html = `
       <div class="stat-hero">
-        <div class="amount num ${net<0?'neg':'pos'}">${fmt(net)}</div>
-        <div class="label">${heroLabel}</div>
+        <div class="amount num">${fmt(spent)}</div>
+        <div class="label balance ${net<0?'neg':'pos'}">${net<0?'Overspend':'Left Over'} ${fmt(Math.abs(net))}</div>
         <div class="breakdown">
           <div>Income<span>${fmt(income)}</span></div>
           <div>Budgeted<span>${fmt(budgeted)}</span></div>
-          <div>Spent<span>${fmt(spent)}</span></div>
-          <div></div>
           <div>Excess Budget<span class="${excess<0?'neg':'pos'}">${fmt(excess)}</span></div>
-          <div>${net<0?'Overspend':'Left Over'}<span class="${net<0?'neg':'pos'}">${fmt(Math.abs(net))}</span></div>
         </div>
       </div>
       <button class="link-btn" id="editIncomeLink">Edit this month's income</button>
