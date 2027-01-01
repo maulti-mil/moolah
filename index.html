@@ -273,7 +273,9 @@
     cursor: grab; color: var(--text-dim); font-size: 15px; margin-right: 8px;
     touch-action: none; user-select: none; letter-spacing: -1px;
   }
-  .card.dragging { opacity: 0.45; }
+  .card.dragging { position: relative; z-index: 20; transition: none; cursor: grabbing; border-color: var(--accent); box-shadow: 0 16px 32px rgba(0,0,0,0.18); }
+  .card.dragging .drag-handle { cursor: grabbing; }
+  .card.settling { position: relative; z-index: 20; transition: transform 0.3s cubic-bezier(.34,1.56,.64,1), box-shadow 0.3s; }
 
   .goal-card .row-top, .tracker-card .row-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
   .goal-card .name, .tracker-card .name { font-size: 15px; font-weight: 500; display: flex; align-items: center; }
@@ -1636,6 +1638,7 @@
       }
     }
 
+    html += `<div id="budgetCatsList">`;
     activeBudgetCats.forEach(c => {
       const effBudget = getCategoryBudget(c, mk) * ((c.period === 'weekly' && !isViewingCurrentMonth()) ? 4.345 : 1);
       const spentP = categorySpentInPeriod(c);
@@ -1646,9 +1649,9 @@
       const entries = categorySpendEntries(c);
       const expanded = expandedCatId === c.id;
       html += `
-        <div class="card cat-row">
+        <div class="card cat-row" data-id="${c.id}">
           <div class="row-top" data-edit-cat="${c.id}">
-            <div class="name"><span class="cat-icon">${c.icon}</span>${escapeHtml(c.name)}<span class="period-tag">${c.period}</span></div>
+            <div class="name"><span class="drag-handle">⠿</span><span class="cat-icon">${c.icon}</span>${escapeHtml(c.name)}<span class="period-tag">${c.period}</span></div>
             <div class="figures"><b>${fmt(spentP)}</b> / ${fmt(effBudget)}</div>
           </div>
           <div class="bar-track"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div>
@@ -1680,6 +1683,7 @@
       }
       html += `</div>`;
     });
+    html += `</div>`;
     return html;
   }
 
@@ -1956,41 +1960,82 @@
     else main.innerHTML = renderSavings();
     attachDynamicListeners();
     if (activeTab === 'savings') attachSavingsDrag();
+    attachBudgetDrag(); // does nothing unless the budget list is on screen
   }
 
   // ---------- drag-to-reorder (savings goals & trackers) ----------
-  function getDragAfterElement(container, y, itemSelector){
-    const els = [...container.querySelectorAll(itemSelector + ':not(.dragging)')];
-    return els.reduce((closest, child) => {
-      const box = child.getBoundingClientRect();
-      const offset = y - box.top - box.height/2;
-      if (offset < 0 && offset > closest.offset) return { offset, element: child };
-      return closest;
-    }, { offset: -Infinity }).element;
-  }
+  // The grabbed card lifts and follows the pointer; the others spring out of its way.
   function makeSortable(container, itemSelector, onReorder){
     if (!container) return;
+    container.style.position = 'relative';
     container.querySelectorAll(itemSelector).forEach(item => {
       const handle = item.querySelector('.drag-handle');
       if (!handle) return;
+      handle.onclick = e => e.stopPropagation();
       handle.onpointerdown = (e) => {
         e.preventDefault();
+        e.stopPropagation(); // don't start the row's tap / hold
+        if (container.querySelector('.dragging')) return;
+        const grab = e.clientY - item.getBoundingClientRect().top;
+        let y = e.clientY, lastY = y, tilt = 0, frame = 0;
+        item.classList.remove('settling');
         item.classList.add('dragging');
-        const move = (ev) => {
-          const after = getDragAfterElement(container, ev.clientY, itemSelector);
-          if (after == null) container.appendChild(item);
-          else container.insertBefore(item, after);
+        if (navigator.vibrate) navigator.vibrate(12);
+        const layoutTop = el => container.getBoundingClientRect().top + el.offsetTop;
+        const slide = (el, reorder) => {
+          const before = el.getBoundingClientRect().top;
+          reorder();
+          el.getAnimations().forEach(a => a.cancel());
+          const dy = before - el.getBoundingClientRect().top;
+          el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.34,1.56,.64,1)' });
         };
+        const tick = () => {
+          const edge = 80;
+          if (y < edge) window.scrollBy(0, -9);
+          else if (y > window.innerHeight - edge) window.scrollBy(0, 9);
+          const top = y - grab;
+          let el;
+          // move the neighbours around the held card, so the held node itself never leaves the page
+          while ((el = item.previousElementSibling) && el.matches(itemSelector) && top < layoutTop(el) + el.offsetHeight/2)
+            slide(el, () => container.insertBefore(el, item.nextSibling));
+          while ((el = item.nextElementSibling) && el.matches(itemSelector) && top + item.offsetHeight > layoutTop(el) + el.offsetHeight/2)
+            slide(el, () => container.insertBefore(el, item));
+          tilt += (Math.max(-3, Math.min(3, (y - lastY) * 0.35)) - tilt) * 0.2;
+          lastY = y;
+          item.style.transform = `translateY(${top - layoutTop(item)}px) scale(1.04) rotate(${tilt}deg)`;
+          frame = requestAnimationFrame(tick);
+        };
+        const move = ev => { y = ev.clientY; };
         const up = () => {
-          item.classList.remove('dragging');
+          cancelAnimationFrame(frame);
           document.removeEventListener('pointermove', move);
           document.removeEventListener('pointerup', up);
+          document.removeEventListener('pointercancel', up);
+          item.classList.add('settling');
+          item.classList.remove('dragging');
+          item.style.transform = '';
           const newOrder = Array.from(container.querySelectorAll(itemSelector)).map(el => el.dataset.id);
-          onReorder(newOrder);
+          setTimeout(() => { item.classList.remove('settling'); onReorder(newOrder); }, 320);
         };
         document.addEventListener('pointermove', move);
         document.addEventListener('pointerup', up);
+        document.addEventListener('pointercancel', up);
+        tick();
       };
+    });
+  }
+  // hidden items aren't in the DOM, so only reshuffle the visible ones within their own slots
+  function reorderVisible(list, order){
+    const byId = {};
+    list.forEach(x => { byId[x.id] = x; });
+    let k = 0;
+    list.forEach((x, i) => { if (order.includes(x.id)) list[i] = byId[order[k++]]; });
+  }
+  function attachBudgetDrag(){
+    makeSortable(document.getElementById('budgetCatsList'), '.cat-row', (order) => {
+      reorderVisible(state.budgetCategories, order);
+      save();
+      render(); // redraw so the donut chart follows the new order
     });
   }
   function attachSavingsDrag(){
